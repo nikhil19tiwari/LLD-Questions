@@ -17,7 +17,7 @@ public class SurgePaymentStrategy implements PaymentStrategy {
 		int num1 = (int)hour;
 		int num2 = (int) Math.round((hour-num1)*100);
 		num1+=num2/60;
-		num2+=num2%60;
+		num2 %= 60;
 		return hourCharge(num1)+minuteChage(num2);
 	}
 	public double  meterDistence(int meter) {

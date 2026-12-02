@@ -1,53 +1,67 @@
+
+
 package in.nikhil.project.surge_and_fleet;
 
-import java.time.LocalTime;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.*;
+import java.util.concurrent.*;
 
-import org.springframework.stereotype.Component;
-
-@Component 
 public class Hexagones {
-	public static record userResponse(String phone,Driver driver,Double totalFair,LocalTime toRecive) {}
-	private Sub_City subCityName;
-	private static final List<Driver> avaliableDriverList =Collections.synchronizedList(new ArrayList<>());
-	private static final Map<String,Driver> busyDriverList = new ConcurrentHashMap<>();
-	PriceingStrategyService paymentPriceingStrategyService;
-	public Hexagones(Sub_City subCityName,PriceingStrategyService paymentPriceingStrategyService) {
+	private final Sub_City subCityName;
+	private final List<Driver> availableDrivers = new ArrayList<>();
+	private final Map<String, Driver> busyDrivers = new HashMap<>();
+	private final Map<String, Driver> offlineDrivers = new HashMap<>();
+	private final PriceingStrategyService pricing;
+	private static final ExecutorService executor = Executors.newFixedThreadPool(5);
+
+	public Hexagones(Sub_City subCityName, PriceingStrategyService pricing) {
 		this.subCityName = subCityName;
-		this.paymentPriceingStrategyService=paymentPriceingStrategyService;	
+		this.pricing = pricing;
 	}
-	public void addDriver(Driver driver) {
-		avaliableDriverList.add(driver);
+	public static void shutdown() { executor.shutdown(); }
+
+	public synchronized void addDriver(Driver d) { availableDrivers.add(d); }
+	public Sub_City getCityName() { return subCityName; }
+
+	public synchronized boolean checkIsDriverAvalaibale() {
+		return !availableDrivers.isEmpty();               // was inverted
 	}
-	public String doRide(User user,Double timeOrHour,WaysOfTravaling waytoRide,String type) {
-		ExecutorService executor = Executors.newFixedThreadPool(5);
-		boolean checkDriverAvalibility = checkIsDriverAvalaibale();
-		// step 1-> check for driver avalibility
-		if(!checkDriverAvalibility)return DriverAvalibility.DriverNOtAvaliable.toString();
-		//check the total price 
-		double price = paymentPriceingStrategyService.getFinalPrice(type, waytoRide, timeOrHour);
-	    Driver d = avaliableDriverList.get(0);
-	    avaliableDriverList.remove(0);
-	    busyDriverList.put(d.getPhone(), d);
-	    CompletableFuture<Void> data = CompletableFuture.supplyAsync(()->{
-	    	System.out.println("Hello "+user.getUsername()+" welcome to Ride our  driver "+d.getName()+" will safely let your destination");
-	       return "Pick Up Location reached";
-	    },executor).thenApply( s->{
-	    	System.out.println(s);
-	    	return "Destination Reached";
-	    }).thenAccept(s->{
-	    	System.out.println("finalyy you reached :"+s );
-	    });
-		return "Ride Successfully Happned";
+
+	public String doRide(User user, Double value, WaysOfTravaling way, String type) {
+		double price = pricing.getFinalPrice(type, way, value); // compute BEFORE taking a driver
+		Driver d;
+		synchronized (this) {                                   // check + take must be atomic
+			if (availableDrivers.isEmpty()) return DriverAvalibility.DriverNOtAvaliable.toString();
+			d = availableDrivers.remove(0);
+			busyDrivers.put(d.getPhone(), d);
+		}
+		CompletableFuture.supplyAsync(() -> {
+			System.out.println("Hello " + user.getUsername() + ", driver " + d.getName() + " is on the way");
+			return "Pick Up Location reached";
+		}, executor).thenApply(s -> {
+			System.out.println(s);
+			return "Destination Reached";
+		}).thenAccept(s -> {
+			System.out.println("Finally: " + s);
+			synchronized (Hexagones.this) {                     // driver was never released before
+				busyDrivers.remove(d.getPhone());
+				availableDrivers.add(d);
+			}
+		});
+		return "Ride booked in " + subCityName + ", fare = " + price;
 	}
-	public boolean checkIsDriverAvalaibale() {
-		return avaliableDriverList.isEmpty();
+
+	public synchronized boolean goOfflineDriver(Driver driver) {
+		if (driver == null) throw new IllegalArgumentException("Driver is null");
+		boolean removed = availableDrivers.removeIf(x -> x.getPhone().equals(driver.getPhone()));
+		if (removed) offlineDrivers.put(driver.getPhone(), driver);
+		return removed;
+	}
+
+	public synchronized boolean goOnlineDriver(Driver driver) {
+		if (driver == null) throw new IllegalArgumentException("Driver is null");
+		Driver d = offlineDrivers.remove(driver.getPhone());
+		if (d == null) { System.out.println("Driver is not offline"); return false; }
+		availableDrivers.add(d);
+		return true;
 	}
 }

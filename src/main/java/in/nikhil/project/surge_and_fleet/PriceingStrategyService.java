@@ -15,8 +15,8 @@ public class PriceingStrategyService {
 			throw new IllegalArgumentException("Type or ways is null kindly check that !");
 		}
 		PaymentStrategy strategy = map.get(type.toUpperCase());
-		if(type == null || ways == null) {
-			throw new IllegalArgumentException("Payment Strategy Failed");
+		if (strategy == null) {
+		    throw new IllegalArgumentException("No pricing strategy for: " + type);
 		}
 		return switch(ways) {
 		case TimeBased-> strategy.CalculateHourlyPrice(timeOrHour);
